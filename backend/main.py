@@ -11,6 +11,7 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+import backtest
 import indicators as ind
 import kis
 import market
@@ -60,7 +61,7 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if request.method == "GET" and request.url.path.startswith("/analyze/"):
+    if request.method == "GET" and request.url.path.startswith(("/analyze/", "/backtest/")):
         # 외부 요청은 Cloudflare Tunnel로만 들어오므로 이 헤더를 믿을 수 있습니다.
         ip = request.headers.get("cf-connecting-ip") or request.client.host
         if not limiter.allow(ip):
@@ -77,12 +78,17 @@ def health():
     return {"ok": True, "korean_stocks": len(master.by_code), "kis": ENABLE_KIS}
 
 
-def find_daily(candidates):
+def find(keyword, load):
+    """(티커, 일봉, 오류 안내)"""
+    candidates = master.resolve(keyword)
+    if not candidates:
+        hint = "" if master.by_code else " 종목 목록을 불러오는 중이니 6자리 코드로 검색하거나 잠시 후 다시 시도해주세요."
+        return None, None, f"'{keyword}' 종목을 찾을 수 없습니다. 정확한 회사명이나 코드를 입력해주세요.{hint}"
     for ticker in candidates:
-        df = market.history(ticker, "1d")
+        df = load(ticker)
         if df is not None:
-            return ticker, df
-    return None, None
+            return ticker, df, None
+    return None, None, "시세를 받지 못했습니다. 종목 코드를 확인하거나 잠시 후 다시 시도해주세요."
 
 
 def analyst_view(info, price, fmt):
@@ -144,14 +150,9 @@ def analyze(
     w_stoch: float = Query(0.5, ge=0, le=3), w_bb: float = Query(1.0, ge=0, le=3),
     kis_appkey: str = Header(None), kis_secret: str = Header(None), kis_access_token: str = Header(None),
 ):
-    candidates = master.resolve(keyword)
-    if not candidates:
-        hint = "" if master.by_code else " 종목 목록을 불러오는 중이니 6자리 코드로 검색하거나 잠시 후 다시 시도해주세요."
-        return {"error": f"'{keyword}' 종목을 찾을 수 없습니다. 정확한 회사명이나 코드를 입력해주세요.{hint}"}
-
-    ticker, daily = find_daily(candidates)
-    if ticker is None:
-        return {"error": "시세를 받지 못했습니다. 종목 코드를 확인하거나 잠시 후 다시 시도해주세요."}
+    ticker, daily, error = find(keyword, lambda t: market.history(t, "1d"))
+    if error:
+        return {"error": error}
 
     korean = master.is_korean(ticker)
     name = master.name_of(ticker)
@@ -217,6 +218,31 @@ def analyze(
         "sr": support_resistance(daily, price, fmt),
         "ai_prompt": build_prompt(name, ticker, scored, investors, analyst),
     }
+
+
+@app.get("/backtest/{keyword}")
+def run_backtest(
+    keyword: str,
+    ma_interval: Interval = "1d", rsi_interval: Interval = "1d", macd_interval: Interval = "1d",
+    stoch_interval: Interval = "1d", bb_interval: Interval = "1d",
+    w_ma: float = Query(1.5, ge=0, le=3), w_rsi: float = Query(1.0, ge=0, le=3), w_macd: float = Query(1.0, ge=0, le=3),
+    w_stoch: float = Query(0.5, ge=0, le=3), w_bb: float = Query(1.0, ge=0, le=3),
+):
+    ticker, daily, error = find(keyword, market.long_history)
+    if error:
+        return {"error": error}
+    intervals = {"MA": ma_interval, "RSI": rsi_interval, "MACD": macd_interval, "Stoch": stoch_interval, "BB": bb_interval}
+    warnings = []
+    if "60m" in intervals.values():
+        intervals = {k: "1d" if v == "60m" else v for k, v in intervals.items()}
+        warnings.append("60분봉은 과거 데이터가 짧아 일봉으로 바꿔 계산했습니다. 지금 화면의 점수와 다른 설정의 결과입니다.")
+    weights = {"MA": w_ma, "RSI": w_rsi, "MACD": w_macd, "Stoch": w_stoch, "BB": w_bb}
+    if not sum(weights.values()):
+        return {"error": "가중치가 모두 0이라 검증할 점수가 없습니다."}
+    result = backtest.run(daily, intervals, weights)
+    if result is None:
+        return {"error": "상장 기간이 짧아 검증할 수 없습니다. 지표 계산 기간을 빼고 1년 이상의 데이터가 필요합니다."}
+    return {"ticker": ticker, "name": master.name_of(ticker), "warnings": warnings, **result}
 
 
 if __name__ == "__main__":

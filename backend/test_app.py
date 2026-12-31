@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+import backtest
 import indicators as ind
 import main
 import market
@@ -29,12 +30,12 @@ class FakeTicker:
     def __init__(self, ticker):
         self.ticker = ticker
 
-    def history(self, interval, **_):
+    def history(self, interval, period=None, **_):
         FakeTicker.calls.append((self.ticker, interval))
         time.sleep(0.02)
         if self.ticker not in BASE or (self.ticker, interval) in self.missing:
             return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
-        return frame(BASE[self.ticker])
+        return frame(BASE[self.ticker], n=2500 if (interval, period) == ("1d", "10y") else 300)
 
     @property
     def info(self):
@@ -156,3 +157,74 @@ def test_master_parse():
     line = b"005930   " + b"KR7005930003" + "삼성전자".encode("cp949").ljust(40) + b" " * 100
     names, codes = master.parse(line + b"\n", "KS")
     assert names == {"삼성전자": "005930.KS"} and codes == {"005930": ("삼성전자", "KS")}
+
+
+KEYS = ("MA", "RSI", "Stoch", "MACD", "BB")
+WEIGHTS = {"MA": 1.5, "RSI": 1.0, "MACD": 1.0, "Stoch": 0.5, "BB": 1.0}
+
+
+def prices(n=1500, seed=3, vol=0.02):
+    r = np.random.default_rng(seed)
+    c = 100 * np.exp(np.cumsum(r.normal(0, vol, n)))
+    o = c * np.exp(r.normal(0, 0.005, n))
+    return pd.DataFrame({"Open": o, "High": np.maximum(o, c) * 1.01, "Low": np.minimum(o, c) * 0.99, "Close": c, "Volume": 1e6},
+                        index=pd.bdate_range("2018-01-03", periods=n))
+
+
+@pytest.mark.parametrize("mixed", [
+    dict.fromkeys(KEYS, "1d"), dict.fromkeys(KEYS, "1wk"), dict.fromkeys(KEYS, "1mo"),
+    {"MA": "1wk", "MACD": "1wk", "RSI": "1d", "Stoch": "1d", "BB": "1d"},
+])
+def test_backtest_score_equals_live_score_on_that_day(mixed):
+    """과거 날짜의 점수가, 그날 데이터를 잘라 실제 점수 함수에 넣은 값과 같아야 합니다."""
+    df = prices()
+    fast = backtest.scores(df, mixed, WEIGHTS)
+    checked = 0
+    for t in range(900, 1500, 7):
+        cut = df.iloc[:t + 1]
+        how = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+        frames = {"1d": cut, "1wk": cut.groupby(cut.index.to_period("W-SUN")).agg(how), "1mo": cut.groupby(cut.index.to_period("M")).agg(how)}
+        assert fast[t] == total_score(frames, mixed, WEIGHTS)["score"]
+        checked += 1
+    assert checked > 80
+
+
+def test_backtest_does_not_see_the_future():
+    df, changed = prices(), prices()
+    changed.iloc[1000:, :4] *= 5
+    mixed = {"MA": "1wk", "MACD": "1mo", "RSI": "1d", "Stoch": "1wk", "BB": "1d"}
+    a, b = (backtest.scores(x, mixed, WEIGHTS)[:1000] for x in (df, changed))
+    np.testing.assert_array_equal(a, b)
+
+
+def test_forward_return_buys_next_open():
+    df = prices(10)
+    r = backtest.forward_returns(df, 5)
+    assert r[2] == pytest.approx(df["Close"].iloc[7] / df["Open"].iloc[3] - 1)
+    assert np.isnan(r[5:]).all()
+
+
+def test_simulation_by_hand():
+    idx = pd.bdate_range("2024-01-01", periods=6)
+    df = pd.DataFrame({"Open": [10, 10, 12, 20, 18, 5], "Close": [10, 11, 13, 19, 18, 5]}, index=idx, dtype=float)
+    equity, hold, trades, exposure, is_open = backtest.simulate(df, np.array([80, 50, 20, 50, 50, 50.0]), 0)
+    k = 1 - backtest.COST
+    assert trades == [pytest.approx(20 / 10 * k * k - 1)]
+    assert equity[-1] == pytest.approx(2 * k * k) and not is_open and exposure == pytest.approx(2 / 5)
+    assert hold[-1] == pytest.approx(0.5 * k)
+
+
+def test_random_prices_rarely_look_predictive():
+    """무작위 주가에서 '효과 있음'이 자주 나오면 판정이 잘못된 것입니다."""
+    results = [backtest.run(prices(2500, seed), {"MA": "1wk", "MACD": "1wk", "RSI": "1d", "Stoch": "1d", "BB": "1d"}, WEIGHTS)["verdict"]["status"] for seed in range(60)]
+    assert sum(s in ("better", "worse") for s in results) <= 9, results
+
+
+def test_backtest_api():
+    r = client.get("/backtest/HLB", params={"rsi_interval": "60m"}).json()
+    assert r["ticker"] == "028300.KQ" and "60분봉" in r["warnings"][0]
+    assert set(r["table"]) == {"buy", "mid", "sell", "all"} and len(r["curve"]) <= 260
+    assert r["curve"][-1]["hold"] == pytest.approx((1 + r["hold"]["total"]) * 100, abs=0.1)
+    zero = {f"w_{k}": 0 for k in ("ma", "rsi", "macd", "stoch", "bb")}
+    assert "가중치" in client.get("/backtest/HLB", params=zero).json()["error"]
+    assert "error" in client.get("/backtest/없는회사").json()

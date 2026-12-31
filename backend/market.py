@@ -56,6 +56,7 @@ def _fetch(ticker, interval, period):
             with _slots:
                 df = yf.Ticker(ticker).history(interval=interval, period=period, auto_adjust=True, timeout=10)
             df = df.dropna(subset=["Open", "High", "Low", "Close"])
+            df = df[(df[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]  # 거래정지일의 0원 데이터 제외
             if not df.empty:
                 return df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
         except Exception as e:
@@ -67,6 +68,12 @@ def _fetch(ticker, interval, period):
 
 def history(ticker, interval):
     df = cache.get((ticker, interval), TTL[interval], lambda: _fetch(ticker, interval, PERIOD[interval]))
+    return None if df is None else df.copy()
+
+
+def long_history(ticker):
+    """백테스트용 일봉 10년치"""
+    df = cache.get((ticker, "10y"), 6 * 3600, lambda: _fetch(ticker, "1d", "10y"))
     return None if df is None else df.copy()
 
 

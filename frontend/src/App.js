@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import Backtest from './Backtest';
 
 const StarIcon = ({ filled, onClick }) => (
   <svg onClick={onClick} xmlns="http://www.w3.org/2000/svg" className={`h-6 w-6 cursor-pointer transition ${filled ? "text-yellow-400 fill-yellow-400" : "text-gray-400 hover:text-yellow-400"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -31,6 +32,8 @@ const DEFAULT_MODEL = "models/gemini-flash-latest";
 
 function App() {
   const [aiMessage, setAiMessage] = useState(null);
+  const [backtest, setBacktest] = useState({ status: "idle" });
+  const [lastParams, setLastParams] = useState(null);
   const requestId = useRef(0);
   const [ticker, setTicker] = useState("");
   const [result, setResult] = useState(null);
@@ -130,7 +133,7 @@ function App() {
     if (targetTicker) setTicker(targetTicker);
 
     const id = ++requestId.current;
-    setLoading(true); setError(null); setResult(null); setAiMessage(null);
+    setLoading(true); setError(null); setResult(null); setAiMessage(null); setBacktest({ status: "idle" });
     try {
       const headers = {};
       if (ENABLE_KIS && settings.kisAppKey && settings.kisSecret) {
@@ -154,6 +157,7 @@ function App() {
         setError(data.error);
       } else {
         setResult(data);
+        setLastParams(params);
         if (data.auth_info?.token) {
           localStorage.setItem("kisAccessToken", data.auth_info.token);
           localStorage.setItem("kisTokenExpire", data.auth_info.expire);
@@ -167,6 +171,20 @@ function App() {
     } finally {
       if (id === requestId.current) setLoading(false);
     }
+  };
+
+  // 화면에 보이는 점수와 같은 설정으로 검증합니다.
+  const handleBacktest = async () => {
+    const id = requestId.current;
+    setBacktest({ status: "loading" });
+    let next;
+    try {
+      const { data } = await axios.get(`${API_BASE_URL}/backtest/${encodeURIComponent(result.ticker)}`, { params: lastParams });
+      next = data.error ? { status: "error", message: data.error } : { status: "done", data };
+    } catch (err) {
+      next = { status: "error", message: err.response?.data?.error || "검증하지 못했습니다. 잠시 후 다시 시도해주세요." };
+    }
+    if (id === requestId.current) setBacktest(next);
   };
 
   const getScoreColor = (score) => {
@@ -202,9 +220,9 @@ function App() {
       <p className="text-gray-400 mb-8 text-sm text-center">활용 지표의 점수화 기준은 다음 설명을 참고해주세요.</p>
       {/* 입력창 */}
       <div className="flex w-full max-w-md gap-2 mb-2">
-        <input type="text" placeholder="티커 (예: 005930, TSLA)" className="flex-1 p-4 rounded-xl bg-gray-800 border border-gray-700 focus:border-yellow-500 text-lg uppercase font-bold tracking-wider"
+        <input type="text" placeholder="티커 (예: 005930, TSLA)" className="flex-1 min-w-0 p-4 rounded-xl bg-gray-800 border border-gray-700 focus:border-yellow-500 text-lg uppercase font-bold tracking-wider"
           value={ticker} onChange={(e) => setTicker(e.target.value)} onKeyPress={(e) => e.key === 'Enter' && handleAnalyze()} />
-        <button onClick={() => handleAnalyze()} disabled={loading} className="bg-gradient-to-r from-blue-600 to-teal-500 text-black font-bold py-4 px-6 rounded-xl transition disabled:opacity-50 shadow-lg">
+        <button onClick={() => handleAnalyze()} disabled={loading} className="shrink-0 whitespace-nowrap bg-gradient-to-r from-blue-600 to-teal-500 text-black font-bold py-4 px-6 rounded-xl transition disabled:opacity-50 shadow-lg">
           {loading ? "..." : "분석"}
         </button>
       </div>
@@ -523,6 +541,24 @@ function App() {
                           <span className="text-xs font-mono text-white">{result.indicators.Stoch}</span>
                       </div>
                   </div>
+              </div>
+            </div>
+
+            <div className="bg-gray-800 rounded-2xl shadow-xl border border-gray-700 overflow-hidden">
+              <div className="bg-gradient-to-r from-blue-900/50 to-indigo-900/50 p-3 border-b border-gray-700">
+                  <h2 className="font-bold text-sm text-blue-200">🔎 점수 검증 (과거 10년)</h2>
+              </div>
+              <div className="p-4 md:p-6">
+                  {backtest.status !== "done" && (
+                    <div className="text-center">
+                      <p className="text-sm text-gray-300 mb-4">이 종목에서 지금 설정의 점수가 실제로 맞았는지 과거 데이터로 확인합니다.</p>
+                      <button onClick={handleBacktest} disabled={backtest.status === "loading"} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-xl transition disabled:opacity-50">
+                        {backtest.status === "loading" ? "계산 중..." : "검증하기"}
+                      </button>
+                      {backtest.status === "error" && <p role="alert" className="text-red-300 text-sm mt-4">{backtest.message}</p>}
+                    </div>
+                  )}
+                  {backtest.status === "done" && <Backtest data={backtest.data} />}
               </div>
             </div>
         </div>

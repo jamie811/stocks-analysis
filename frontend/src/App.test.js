@@ -55,3 +55,35 @@ test('서버의 오류 안내를 그대로 보여준다', async () => {
   search("HLB");
   await waitFor(() => expect(screen.getByText(/요청이 많습니다/)).toBeInTheDocument());
 });
+
+const cell = { mean: 0.02, win: 0.6, days: 50, samples: 12 };
+const cells = { 5: cell, 20: cell, 60: cell };
+const none = { mean: null, win: null, days: 0, samples: 0 };
+const backtest = (over = {}) => ({
+  ticker: "028300.KQ", name: "HLB", warnings: [], from: "2017-01-02", to: "2026-12-30", horizon: 20, cost: 0.0015,
+  verdict: { status: "unclear", samples: 12, diff: 0.01, low: -0.02, high: 0.04 },
+  table: { buy: cells, mid: cells, sell: { 5: none, 20: none, 60: none }, all: cells },
+  strategy: { total: 0.5, annual: 0.04, drawdown: -0.3, trades: 0, win: null, exposure: 0.4, open: true },
+  hold: { total: 0.8, annual: 0.06, drawdown: -0.5 }, yearly: [{ year: 2026, strategy: 0.1, hold: 0.2 }],
+  curve: [{ date: "2017-01-02", strategy: 100, hold: 100 }, { date: "2026-12-30", strategy: 150, hold: 180 }], ...over,
+});
+
+test('화면의 점수와 같은 설정으로 백테스트한다', async () => {
+  axios.get.mockImplementation(url => Promise.resolve({ data: url.includes("/backtest/") ? backtest() : result() }));
+  render(<App />);
+  search("HLB");
+  fireEvent.click(await screen.findByText("검증하기"));
+  expect(await screen.findByText(/효과가 확인되지 않았습니다/)).toBeInTheDocument();
+  expect(screen.getByText("+80.0%")).toBeInTheDocument();
+  const [analyze, test] = axios.get.mock.calls;
+  expect(test[0]).toMatch(/\/backtest\/028300\.KQ$/);
+  expect(test[1].params).toEqual(analyze[1].params);
+});
+
+test('백테스트를 할 수 없으면 이유를 보여준다', async () => {
+  axios.get.mockImplementation(url => Promise.resolve({ data: url.includes("/backtest/") ? { error: "상장 기간이 짧아" } : result() }));
+  render(<App />);
+  search("HLB");
+  fireEvent.click(await screen.findByText("검증하기"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("상장 기간이 짧아");
+});
