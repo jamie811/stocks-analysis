@@ -85,7 +85,7 @@ SCORERS = {"MA": score_ma, "RSI": score_rsi, "Stoch": score_stoch, "MACD": score
 def total_score(frames, intervals, weights):
     """지표별로 고른 타임프레임의 데이터로 계산해 가중평균을 냅니다."""
     total = weight_sum = 0.0
-    computed, values, reasons, missing = 0, {}, [], []
+    computed, values, parts, reasons, missing = 0, {}, {}, [], []
     for key, scorer in SCORERS.items():
         df = frames.get(intervals[key])
         result = scorer(df) if df is not None else None
@@ -95,10 +95,11 @@ def total_score(frames, intervals, weights):
             continue
         score, msg, text = result
         values[key] = text
+        parts[key] = {"score": round(score), "weight": weights[key], "interval": intervals[key]}
         computed += 1
         total += score * weights[key]
         weight_sum += weights[key]
         if msg:
             reasons.append(msg)
     ok = computed >= MIN_INDICATORS and weight_sum > 0
-    return {"score": int(total / weight_sum) if ok else None, "indicators": values, "reasons": reasons, "missing": missing}
+    return {"score": int(total / weight_sum) if ok else None, "indicators": values, "parts": parts, "reasons": reasons, "missing": missing}

@@ -5,15 +5,15 @@ const HOLD = "#d95926";
 const pct = (v, digits = 1) => v === null || v === undefined ? "-" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits)}%`;
 
 const VERDICT = {
-  better: { icon: "✅", title: "매수 시그널 뒤 수익률이 평소보다 높았습니다", box: "bg-green-500/10 border-green-500/50" },
-  worse: { icon: "⚠️", title: "매수 시그널 뒤 수익률이 평소보다 오히려 낮았습니다", box: "bg-red-500/10 border-red-500/50" },
-  unclear: { icon: "➖", title: "매수 시그널의 효과가 확인되지 않았습니다", box: "bg-gray-700/40 border-gray-500" },
-  few: { icon: "❔", title: "매수 시그널이 드물어 판단할 수 없습니다", box: "bg-gray-700/40 border-gray-500" },
+  better: { icon: "✅", title: "70점 이상일 때 수익률이 평소보다 높았습니다", box: "bg-green-500/10 border-green-500/50" },
+  worse: { icon: "⚠️", title: "70점 이상일 때 수익률이 오히려 평소보다 낮았습니다", box: "bg-red-500/10 border-red-500/50" },
+  unclear: { icon: "➖", title: "이 종목에서 점수의 효과가 확인되지 않았습니다", box: "bg-gray-700/40 border-gray-500" },
+  few: { icon: "❔", title: "70점 이상인 날이 드물어 판단할 수 없습니다", box: "bg-gray-700/40 border-gray-500" },
 };
 
 const verdictText = (data) => {
   const v = data.verdict;
-  if (v.status === "few") return `보유 기간이 겹치지 않는 매수 시그널이 ${v.samples}번뿐입니다. 최소 10번은 있어야 비교합니다.`;
+  if (v.status === "few") return `보유 기간이 겹치지 않는 표본이 ${v.samples}번뿐입니다. 최소 10번은 있어야 비교합니다.`;
   const diff = `70점 이상일 때 사면 ${data.horizon}거래일 수익률이 아무 날에나 샀을 때보다 평균 ${Math.abs(v.diff * 100).toFixed(1)}%p ${v.diff >= 0 ? "높았습니다" : "낮았습니다"}.`;
   const range = `95% 구간 ${pct(v.low).replace("%", "%p")} ~ ${pct(v.high).replace("%", "%p")}, 겹치지 않는 표본 ${v.samples}번`;
   const tail = v.status === "unclear" ? " 다만 우연히 나올 수 있는 범위의 차이입니다." : "";
@@ -103,7 +103,7 @@ const Row = ({ label, cells }) => (
 export default function Backtest({ data }) {
   const verdict = VERDICT[data.verdict.status];
   const { strategy: s, hold: h } = data;
-  const groups = [["70점 이상 (매수)", "buy"], ["31~69점 (중립)", "mid"], ["30점 이하 (매도)", "sell"], ["전체 평균", "all"]];
+  const groups = [["70점 이상", "buy"], ["31~69점", "mid"], ["30점 이하", "sell"], ["전체 평균", "all"]];
   return (
     <div className="space-y-6 text-sm break-keep">
       {data.warnings.map(w => <p key={w} className="text-yellow-200 text-xs">⚠️ {w}</p>)}

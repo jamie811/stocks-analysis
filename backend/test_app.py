@@ -228,3 +228,16 @@ def test_backtest_api():
     zero = {f"w_{k}": 0 for k in ("ma", "rsi", "macd", "stoch", "bb")}
     assert "가중치" in client.get("/backtest/HLB", params=zero).json()["error"]
     assert "error" in client.get("/backtest/없는회사").json()
+
+
+def test_score_parts_explain_the_total():
+    r = get("AAPL", rsi_interval="1wk", w_rsi=2)
+    parts = r["parts"]
+    assert set(parts) == set(KEYS) and parts["RSI"]["interval"] == "1wk" and parts["RSI"]["weight"] == 2
+    average = sum(p["score"] * p["weight"] for p in parts.values()) / sum(p["weight"] for p in parts.values())
+    assert abs(average - r["score"]) <= 1.5
+
+
+def test_obv_trend():
+    up = pd.DataFrame({"Close": range(1, 30), "Volume": 10.0})
+    assert ind.obv_trend(up) == "증가" and ind.obv_trend(up.iloc[::-1]) == "감소" and ind.obv_trend(up.head(5)) is None

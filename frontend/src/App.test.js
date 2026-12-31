@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import App from './App';
 
@@ -7,6 +7,7 @@ jest.mock('axios', () => ({ __esModule: true, default: { get: jest.fn(), post: j
 const box = { tp: "1", sl: "1" };
 const result = (over = {}) => ({
   ticker: "028300.KQ", name: "HLB", price: "50,000", currency: "KRW", score: 61, reasons: [], warnings: [],
+  parts: { MA: { score: 90, weight: 1.5, interval: "1wk" }, RSI: { score: 50, weight: 1, interval: "1d" } },
   indicators: { MA: "이격도 101%", RSI: "50.00", Stoch: "K1/D1", MACD: "1.00", BB: "위치 50%", OBV: "1" },
   strategies: { scalp: box, swing: box, long: box }, turnover: { rate: null, msg: "-" }, real_time: false, vix: null,
   trend_status: { msg: "하락", color: "gray", weekly: "하락", daily: "하락" },
@@ -14,18 +15,20 @@ const result = (over = {}) => ({
   auth_info: { token: null, expire: null }, sr: { support: "1", resistance: "2", position: 50 }, ai_prompt: "PROMPT", ...over,
 });
 const search = (text) => {
-  fireEvent.change(screen.getByPlaceholderText(/티커/), { target: { value: text } });
+  fireEvent.change(screen.getByLabelText("종목명 또는 코드"), { target: { value: text } });
   fireEvent.click(screen.getByText("분석"));
 };
 
 beforeEach(() => { localStorage.clear(); axios.get.mockReset(); axios.post.mockReset(); });
 
-test('이평선과 점수를 표시한다', async () => {
+test('점수와 지표별 점수를 표시한다', async () => {
   axios.get.mockResolvedValue({ data: result() });
   render(<App />);
   search("HLB");
   expect(await screen.findByText("이격도 101%")).toBeInTheDocument();
   expect(screen.getByText("61")).toBeInTheDocument();
+  expect(screen.getByText("90점")).toBeInTheDocument();
+  expect(screen.getByText("주봉 · ×1.5")).toBeInTheDocument();
 });
 
 test('점수가 없으면 안내와 경고를 표시한다', async () => {
@@ -86,4 +89,40 @@ test('백테스트를 할 수 없으면 이유를 보여준다', async () => {
   search("HLB");
   fireEvent.click(await screen.findByText("검증하기"));
   expect(await screen.findByRole("alert")).toHaveTextContent("상장 기간이 짧아");
+});
+
+test('점수가 나온 이유를 보여주고, 예전 서버의 응답도 표시한다', async () => {
+  axios.get.mockResolvedValue({ data: result({ reasons: ["★ 이평선 골든크로스"], parts: undefined }) });
+  render(<App />);
+  search("HLB");
+  expect(await screen.findByText("이평선 골든크로스")).toBeInTheDocument();
+  expect(screen.getByText("이격도 101%")).toBeInTheDocument();
+});
+
+test('즐겨찾기를 종목명으로 보여주고 티커로 검색한다', async () => {
+  localStorage.setItem('myStockFavorites', JSON.stringify(["005930.KS"]));
+  axios.get.mockResolvedValue({ data: result() });
+  render(<App />);
+  expect(screen.getByRole('button', { name: /005930$/ })).toBeInTheDocument();
+  search("HLB");
+  fireEvent.click(await screen.findByRole('button', { name: "즐겨찾기에 추가" }));
+  expect(screen.getByRole('button', { name: "즐겨찾기에서 빼기" })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(within(screen.getByRole('list', { name: "즐겨찾기" })).getByRole('button', { name: /HLB/ }));
+  await waitFor(() => expect(axios.get.mock.calls[1][0]).toMatch(/028300\.KQ$/));
+});
+
+test('스토캐스틱의 봉 기준을 바꾸면 요청에 반영된다', async () => {
+  axios.get.mockResolvedValue({ data: result() });
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /설정/ }));
+  fireEvent.change(screen.getByLabelText("스토캐스틱 봉 기준"), { target: { value: "1mo" } });
+  search("HLB");
+  await screen.findByText("61");
+  expect(axios.get.mock.calls[0][1].params.stoch_interval).toBe("1mo");
+});
+
+test('점수 계산 방법을 열 수 있다', () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /점수 계산 방법/ }));
+  expect(screen.getByRole('heading', { name: "점수 계산 방법" })).toBeInTheDocument();
 });

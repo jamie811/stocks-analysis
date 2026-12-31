@@ -199,7 +199,6 @@ def analyze(
         k: {"tp": fmt(price + atr[k] * m), "sl": fmt(max(0, price - atr[k] * m))} if atr[k] else {"tp": "-", "sl": "-"}
         for k, m in (("scalp", 1), ("swing", 2), ("long", 3))
     }
-    obv = ind.obv(daily)
     volume, shares = float(daily["Volume"].iloc[-1]), info.get("sharesOutstanding")
     rate = volume / shares * 100 if shares else None
     analyst = analyst_view(info, price, fmt)
@@ -207,8 +206,8 @@ def analyze(
     return {
         "ticker": ticker, "name": name, "price": fmt(price),
         "currency": "KRW" if korean else info.get("currency", "USD"),
-        "score": scored["score"], "reasons": scored["reasons"], "warnings": warnings,
-        "indicators": {**scored["indicators"], "OBV": f"{obv:,.0f}" if obv is not None else "-"},
+        "score": scored["score"], "reasons": scored["reasons"], "parts": scored["parts"], "warnings": warnings,
+        "indicators": {**scored["indicators"], "OBV": ind.obv_trend(daily) or "-"},
         "strategies": strategies,
         "turnover": {"rate": f"{rate:.2f}" if rate is not None else None, "msg": "-" if rate is None else "활발" if rate > 1 else "조용"},
         "real_time": live,

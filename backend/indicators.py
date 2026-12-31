@@ -91,6 +91,14 @@ def atr(df, n=14):
 
 
 def obv(df):
-    if len(df) < 2:
+    """누적 거래량(OBV) 시계열"""
+    return (np.sign(df["Close"].diff()).fillna(0) * df["Volume"]).cumsum()
+
+
+def obv_trend(df, days=20):
+    """OBV가 days일 전보다 늘었는지"""
+    if len(df) < days + 1:
         return None
-    return float((np.sign(df["Close"].diff()).fillna(0) * df["Volume"]).sum())
+    line = obv(df)
+    change = line.iloc[-1] - line.iloc[-1 - days]
+    return "증가" if change > 0 else "감소" if change < 0 else "변화 없음"
